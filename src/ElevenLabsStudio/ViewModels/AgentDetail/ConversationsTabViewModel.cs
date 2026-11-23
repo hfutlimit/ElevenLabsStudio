@@ -1,3 +1,4 @@
+using System.IO;
 using Caliburn.Micro;
 using ElevenLabsStudio.Core.Abstractions;
 using ElevenLabsStudio.Core.Domain;
@@ -19,9 +20,11 @@ public sealed class ConversationsTabViewModel : ScreenBase, IDisposable
 	private readonly IDialogService _dialog;
 	private readonly ILogger _logger;
 	private CancellationTokenSource? _selectionCts;
+	private CancellationTokenSource? _downloadCts;
 	private long _selectionGeneration;
 	private bool _isConversationListLoading;
 	private bool _isTranscriptLoading;
+	private bool _isAudioDownloading;
 	private string? _transcriptError;
 
 	public BindableCollection<ConversationRecord> Conversations { get; } = new();
@@ -44,6 +47,25 @@ public sealed class ConversationsTabViewModel : ScreenBase, IDisposable
 			if (Set(ref _isTranscriptLoading, value)) UpdateBusyState();
 		}
 	}
+
+	public bool IsAudioDownloading
+	{
+		get => _isAudioDownloading;
+		private set
+		{
+			if (Set(ref _isAudioDownloading, value))
+			{
+				NotifyOfPropertyChange(nameof(CanDownloadAudio));
+			}
+		}
+	}
+
+	/// <summary>
+	/// Backs the header's Download button: there is nothing to download
+	/// until a conversation is selected, and a second click while the
+	/// first recording is still streaming would interleave two files.
+	/// </summary>
+	public bool CanDownloadAudio => _selectedConversation is not null && !_isAudioDownloading;
 
 	/// <summary>
 	/// Why the current conversation's transcript is not showing. Kept
@@ -109,7 +131,10 @@ public sealed class ConversationsTabViewModel : ScreenBase, IDisposable
 		_selectionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 		var selectionToken = _selectionCts.Token;
 		var generation = Interlocked.Increment(ref _selectionGeneration);
-		Set(ref _selectedConversation, conversation, nameof(SelectedConversation));
+		if (Set(ref _selectedConversation, conversation, nameof(SelectedConversation)))
+		{
+			NotifyOfPropertyChange(nameof(CanDownloadAudio));
+		}
 
 		if (conversation is null)
 		{
@@ -179,6 +204,77 @@ public sealed class ConversationsTabViewModel : ScreenBase, IDisposable
 		return current is null
 			? Task.CompletedTask
 			: SelectConversationAsync(current, ct);
+	}
+
+	/// <summary>
+	/// Save the selected conversation's recording. The server streams the
+	/// audio, so it goes straight into the file the user picked; any
+	/// failure removes the partial file rather than leaving a truncated
+	/// wav that looks like a successful download.
+	/// </summary>
+	public async Task DownloadAudioAsync()
+	{
+		var conversation = _selectedConversation;
+		if (conversation is null || IsAudioDownloading) return;
+
+		var path = _dialog.PickSaveFilePath(
+			$"{conversation.ConversationId}.wav",
+			"WAV audio (*.wav)|*.wav");
+		if (string.IsNullOrWhiteSpace(path)) return;
+
+		using var download = new CancellationTokenSource();
+		_downloadCts = download;
+		var token = download.Token;
+
+		IsAudioDownloading = true;
+		try
+		{
+			await using var file = new FileStream(
+				path,
+				FileMode.Create,
+				FileAccess.Write,
+				FileShare.None,
+				bufferSize: 81920,
+				FileOptions.Asynchronous);
+			await _client.DownloadConversationAudioAsync(conversation.ConversationId, file, token);
+			await _dialog.ShowInfoAsync("Audio saved", $"Saved to {path}");
+		}
+		catch (OperationCanceledException) when (token.IsCancellationRequested)
+		{
+			TryDeletePartialFile(path);
+		}
+		catch (ElevenLabsException ex)
+		{
+			_logger.LogError(ex, "ElevenLabs error downloading audio for {ConversationId}", conversation.ConversationId);
+			TryDeletePartialFile(path);
+			await _dialog.ShowErrorAsync("Download failed", $"HTTP {ex.HttpStatus}: {ex.Message}");
+		}
+		catch (Exception ex)
+		{
+			_logger.LogError(ex, "Unexpected error downloading audio for {ConversationId}", conversation.ConversationId);
+			TryDeletePartialFile(path);
+			await _dialog.ShowErrorAsync("Download failed", ex.Message);
+		}
+		finally
+		{
+			_downloadCts = null;
+			IsAudioDownloading = false;
+		}
+	}
+
+	private static void TryDeletePartialFile(string path)
+	{
+		try
+		{
+			if (File.Exists(path)) File.Delete(path);
+		}
+		catch (IOException)
+		{
+			// Cleanup must never mask the download failure that sent us here.
+		}
+		catch (UnauthorizedAccessException)
+		{
+		}
 	}
 
 	private async Task SelectConversationGuardedAsync(ConversationRecord? conversation)
@@ -260,5 +356,6 @@ public sealed class ConversationsTabViewModel : ScreenBase, IDisposable
 	{
 		_selectionCts?.Cancel();
 		_selectionCts?.Dispose();
+		_downloadCts?.Cancel();
 	}
 }

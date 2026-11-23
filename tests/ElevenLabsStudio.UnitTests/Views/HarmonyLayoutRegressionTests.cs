@@ -177,17 +177,42 @@ public sealed class HarmonyLayoutRegressionTests
 	[Fact]
 	public Task Parameter_dialog_edits_values_without_changing_the_source_until_saved() => WpfTestHost.RunAsync(() =>
 	{
-		var source = new DynamicVariableEntry("caller_id_norm", "original");
-		var vm = new DynamicVariablesDialogViewModel("Contact found", new[] { source });
+		var source = new DynamicVariableEntry("contact_name", "original");
+		var existingOverride = new DynamicVariableEntry("support_status", "open", true);
+		var vm = new DynamicVariablesDialogViewModel("Contact found",
+			new[] { new DynamicVariableEntry("caller_id_norm", "2125550101"), source, existingOverride });
 		var view = new DynamicVariablesDialogView { DataContext = vm };
 		WithWindow(view, 800, 760, host =>
 		{
-			var value = Descendants(view).OfType<TextBox>().First(box =>
+			var phone = Descendants(view).OfType<TextBox>().Single(box =>
+				BindingOperations.GetBinding(box, TextBox.TextProperty)?.Path.Path == "CallerNumber");
+			phone.Text.Should().Be("2125550101");
+			var selectors = Descendants(view).OfType<ComboBox>().ToArray();
+			var selector = selectors.Single(box => ReferenceEquals(box.DataContext, vm.DynamicVariables[0]));
+			var savedSelector = selectors.Single(box => ReferenceEquals(box.DataContext, vm.DynamicVariables[1]));
+			((ComboBoxItem)savedSelector.SelectedItem).Content.Should().Be("Override");
+			var choices = selector.Items.Cast<ComboBoxItem>().ToArray();
+			choices.Select(item => item.Content).Should().Equal("Webhook", "Override");
+			selector.SelectedItem.Should().Be(choices[0]);
+			var value = Descendants(view).OfType<TextBox>().Single(box =>
+				ReferenceEquals(box.DataContext, vm.DynamicVariables[0]) &&
 				BindingOperations.GetBinding(box, TextBox.TextProperty)?.Path.Path == "Value");
+			value.Visibility.Should().Be(Visibility.Collapsed);
+			selector.SelectedItem = choices[1];
+			host.UpdateLayout();
+			value.IsVisible.Should().BeTrue();
+			vm.DynamicVariables[0].IsOverridden.Should().BeTrue();
 			value.SetCurrentValue(TextBox.TextProperty, "edited-for-call");
+			selector.SelectedItem = choices[0];
+			value.Visibility.Should().Be(Visibility.Collapsed);
+			vm.DynamicVariables[0].IsOverridden.Should().BeFalse();
+			vm.DynamicVariables[1].IsOverridden.Should().BeTrue();
+			selector.SelectedItem = choices[1];
+			host.UpdateLayout();
+			value.Text.Should().Be("edited-for-call");
 			vm.DynamicVariables[0].Value.Should().Be("edited-for-call");
 			source.Value.Should().Be("original");
-			value.ActualWidth.Should().BeGreaterThan(400);
+			value.ActualWidth.Should().BeGreaterThan(240);
 			value.TranslatePoint(new Point(0, value.ActualHeight), host).Y.Should().BeLessThan(host.ActualHeight);
 		});
 	});
@@ -195,7 +220,7 @@ public sealed class HarmonyLayoutRegressionTests
 	[Fact]
 	public Task Parameter_dialog_shows_most_of_the_scenario_without_scrolling() => WpfTestHost.RunAsync(() =>
 	{
-		// Contact found ships nine variables at roughly 88px each.
+		// Contact found ships twelve variables at roughly 88px each.
 		var vm = new DynamicVariablesDialogViewModel(
 			"Contact found",
 			Services.ReferenceTesterInitialWebhookVariables.Scenarios[0].Variables
@@ -207,7 +232,7 @@ public sealed class HarmonyLayoutRegressionTests
 			var scroll = Descendants(view).OfType<ScrollViewer>()
 				.Single(viewer => viewer.VerticalScrollBarVisibility == ScrollBarVisibility.Auto);
 			scroll.ViewportHeight.Should().BeGreaterThan(400,
-				"the dialog must be tall enough to show most of a nine-variable scenario at once");
+				"the dialog must be tall enough to show most of a twelve-variable scenario at once");
 
 			var save = (Button)view.FindName("SaveAsync");
 			save.TranslatePoint(new Point(0, save.ActualHeight), host).Y.Should().BeLessThan(host.ActualHeight,

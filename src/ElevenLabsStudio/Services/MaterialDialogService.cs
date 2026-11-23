@@ -39,6 +39,21 @@ public sealed class MaterialDialogService : IDialogService
         return Task.CompletedTask;
     }
 
+    public string? PickSaveFilePath(string suggestedFileName, string filter)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = suggestedFileName,
+            Filter = filter,
+            AddExtension = true,
+            OverwritePrompt = true,
+        };
+
+        return dialog.ShowDialog(Application.Current?.MainWindow) == true
+            ? dialog.FileName
+            : null;
+    }
+
     /// <summary>
     /// Three-way unsaved-changes prompt. Yes = keep the draft, No = throw
     /// the edits away, Cancel = abort whatever triggered this. Any failure

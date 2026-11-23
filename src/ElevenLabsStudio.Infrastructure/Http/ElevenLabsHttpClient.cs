@@ -187,6 +187,35 @@ public sealed class ElevenLabsHttpClient : IElevenLabsClient
 		return MapToConversationDetail(dto);
 	}
 
+	public async Task DownloadConversationAudioAsync(
+		string conversationId,
+		Stream destination,
+		CancellationToken ct = default)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(conversationId);
+		ArgumentNullException.ThrowIfNull(destination);
+
+		var url = $"v1/convai/conversations/{Uri.EscapeDataString(conversationId)}/audio";
+		_logger.LogInformation("GET {Url}", url);
+
+		using var request = new HttpRequestMessage(HttpMethod.Get, url);
+		ApplyAuth(request);
+		// ApplyAuth defaults every request to JSON; this endpoint returns
+		// the recording as binary audio.
+		request.Headers.Accept.Clear();
+		request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("audio/*"));
+
+		using var response = await _http.SendAsync(
+			request, HttpCompletionOption.ResponseHeadersRead, ct);
+		if (!response.IsSuccessStatusCode)
+		{
+			var text = await response.Content.ReadAsStringAsync(ct);
+			throw ElevenLabsExceptionFactory.FromHttp(response.StatusCode, text);
+		}
+
+		await response.Content.CopyToAsync(destination, ct);
+	}
+
 	public async Task<IReadOnlyList<Voice>> ListVoicesAsync(CancellationToken ct = default)
 	{
 		var url = "v1/voices";

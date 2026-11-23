@@ -17,7 +17,7 @@
                         Style="{StaticResource App.PrimaryButton}"
                         IsEnabled="{Binding CanStart}"
                         AutomationProperties.Name="New Conversation"
-                        ToolTip="Start a voice conversation with the current dynamic variables"
+                        ToolTip="Look up the caller, apply selected overrides, and start a voice conversation"
                         Margin="0,0,8,6">
                     <StackPanel Orientation="Horizontal">
                         <materialDesign:PackIcon Kind="Microphone" Width="15" Height="15" Margin="0,0,6,0" />
@@ -178,7 +178,7 @@
                                            FontWeight="SemiBold"
                                            FontSize="13"
                                            Foreground="{StaticResource App.Text}" />
-                                <TextBlock Text="Edit the variables, then select New Conversation to start speaking."
+                                <TextBlock Text="Set the caller number and any overrides, then select New Conversation."
                                            Margin="0,4,0,0"
                                            HorizontalAlignment="Center"
                                            TextWrapping="Wrap"

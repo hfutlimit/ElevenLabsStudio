@@ -1,7 +1,8 @@
 <UserControl x:Class="ElevenLabsStudio.Views.AgentDetail.ConversationsTabView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes">
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+             xmlns:cal="http://www.caliburnproject.org">
     <Grid x:Name="ConversationSplitLayout" Margin="0,12,0,0">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="340" MinWidth="240" MaxWidth="440" />
@@ -168,6 +169,29 @@
                         BorderThickness="0,0,0,1"
                         Padding="14,10">
                     <DockPanel>
+                        <Button cal:Message.Attach="[Event Click] = [Action DownloadAudioAsync]"
+                                cal:Action.TargetWithoutContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                DockPanel.Dock="Right"
+                                Style="{StaticResource App.IconButton}"
+                                ToolTip="Download audio"
+                                Width="30" Height="30"
+                                Margin="8,0,0,0"
+                                Foreground="{StaticResource App.TextSecondary}"
+                                IsEnabled="{Binding CanDownloadAudio}"
+                                AutomationProperties.Name="Download conversation audio">
+                            <materialDesign:PackIcon Kind="Download" Width="14" Height="14" />
+                        </Button>
+                        <StackPanel DockPanel.Dock="Right"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding IsAudioDownloading, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <ProgressBar Width="48" Height="3" IsIndeterminate="True" VerticalAlignment="Center" />
+                            <TextBlock Text="Downloading…"
+                                       Margin="8,0,0,0"
+                                       FontSize="11"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource App.TextSecondary}" />
+                        </StackPanel>
                         <TextBlock DockPanel.Dock="Right"
                                    Text="{Binding SelectedConversation.ConversationId}"
                                    MaxWidth="320"

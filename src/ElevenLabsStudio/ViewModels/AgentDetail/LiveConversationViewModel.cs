@@ -22,6 +22,8 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 	private readonly ILogger<LiveConversationViewModel> _logger;
 	private readonly IWindowManager? _windows;
 	private readonly IDynamicVariableStore? _variableStore;
+	private readonly IConversationInitiationClient? _initiation;
+	private CancellationTokenSource? _pendingStart;
 	private readonly Dictionary<string, DynamicVariableEntry[]> _scenarioValues = new(StringComparer.Ordinal);
 	private IRealtimeConversationSession? _session;
 	private IDisposable? _elapsedTimer;
@@ -45,7 +47,8 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 		IClockService clock,
 		ILogger<LiveConversationViewModel> logger,
 		IWindowManager? windows = null,
-		IDynamicVariableStore? variableStore = null)
+		IDynamicVariableStore? variableStore = null,
+		IConversationInitiationClient? initiation = null)
 	{
 		_agent = agent;
 		_client = client;
@@ -54,6 +57,7 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 		_logger = logger;
 		_windows = windows;
 		_variableStore = variableStore;
+		_initiation = initiation;
 		Transcript.CollectionChanged += OnTranscriptCollectionChanged;
 		_selectedVariableScenario = VariableScenarios[0];
 		LoadScenarioVariables(_selectedVariableScenario);
@@ -124,7 +128,7 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 			ArgumentNullException.ThrowIfNull(value);
 			if (_selectedVariableScenario == value || !CanStart) return;
 			_scenarioValues[_selectedVariableScenario.Key] = DynamicVariables
-				.Select(v => new DynamicVariableEntry(v.Key, v.Value)).ToArray();
+				.Select(v => v.Copy()).ToArray();
 			Set(ref _selectedVariableScenario, value);
 			LoadScenarioVariables(value);
 		}
@@ -138,17 +142,22 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 		if (await _windows.ShowDialogAsync(editor) != true || editor.Result is null
 			|| _disposed || !CanStart || SelectedVariableScenario != scenario) return;
 		DynamicVariables.Clear();
-		DynamicVariables.AddRange(editor.Result.Select(v => new DynamicVariableEntry(v.Key, v.Value)));
-		_scenarioValues[scenario.Key] = DynamicVariables
-			.Select(v => new DynamicVariableEntry(v.Key, v.Value)).ToArray();
+		DynamicVariables.AddRange(editor.Result.Select(v => v.Copy()));
+		string? backupPath;
 		try
 		{
-			_variableStore?.Save(scenario.Key, _scenarioValues[scenario.Key]);
+			backupPath = _variableStore?.Save(scenario.Key, editor.Result);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{
 			_logger.LogWarning(ex, "Could not save dynamic variables for scenario {Scenario}", scenario.Key);
+			await _dialog.ShowErrorAsync("Could not save parameters",
+				"Your changes apply to this session. Studio could not save them for the next launch.");
+			return;
 		}
+		if (backupPath is not null)
+			await _dialog.ShowInfoAsync("Scenario parameters recovered",
+				$"Your current scenario was saved. Studio kept the damaged settings file at:\n{backupPath}");
 	}
 
 	public RealtimeConversationStatus Status
@@ -210,7 +219,7 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 	}
 
 	public bool IsConnected => Status == RealtimeConversationStatus.Connected;
-	public bool CanStart => _session is null && !IsBusy;
+	public bool CanStart => !_disposed && _session is null && !IsBusy;
 	public bool CanStop => _session is not null;
 
 	public bool IsMuted
@@ -255,43 +264,28 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 
 	public async Task StartAsync(CancellationToken ct = default)
 	{
-		if (_session is not null || IsBusy) return;
-
-		RealtimeConversationOptions options;
-		try
-		{
-			options = CreateOptions();
-		}
-		catch (Exception ex) when (ex is FormatException)
-		{
-			await ShowFailureAsync("Invalid session data", ex.Message, ex);
-			return;
-		}
+		if (!CanStart) return;
+		using var pending = CancellationTokenSource.CreateLinkedTokenSource(ct);
+		_pendingStart = pending;
 
 		IsBusy = true;
-		BusyMessage = "Connecting to agent…";
+		BusyMessage = "Loading call parameters…";
 		Status = RealtimeConversationStatus.Connecting;
 		Transcript.Clear();
 		ConversationId = null;
 		Mode = RealtimeConversationMode.Unknown;
 		try
 		{
-			var session = await _client.StartAsync(options, ct);
-			if (_disposed)
+			pending.Token.ThrowIfCancellationRequested();
+			var options = await CreateOptionsAsync(pending.Token);
+			pending.Token.ThrowIfCancellationRequested();
+			BusyMessage = "Connecting to agent…";
+			var session = await _client.StartAsync(options, pending.Token);
+			if (pending.IsCancellationRequested)
 			{
-				// Dispose raced the connect: the agent was switched (or
-				// the pane torn down) while this await was in flight, so
-				// Dispose already ran with a null _session and had
-				// nothing to clean up. Storing the late-arriving session
-				// on a dead view model would strand the singleton
-				// WebViewRealtimeConversationClient in "already active"
-				// forever — every later agent got a hard failure. Hand
-				// the session straight back instead.
-				_logger.LogInformation(
-					"Disposing late realtime session for {AgentId}: the view model was disposed while connecting",
-					AgentId);
+				// Release a late connection before another agent uses the shared realtime client.
 				DisposeDetachedSession(session);
-				return;
+				pending.Token.ThrowIfCancellationRequested();
 			}
 
 			_session = session;
@@ -303,18 +297,20 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 				BeginElapsed();
 			}
 		}
-		catch (OperationCanceledException) when (ct.IsCancellationRequested)
+		catch (OperationCanceledException) when (pending.IsCancellationRequested)
 		{
 			Status = RealtimeConversationStatus.Disconnected;
-			throw;
+			ct.ThrowIfCancellationRequested();
 		}
 		catch (Exception ex)
 		{
-			await ShowFailureAsync("Could not start conversation", ex.Message, ex);
+			if (_disposed) return;
 			Status = RealtimeConversationStatus.Failed;
+			await ShowFailureAsync("Could not start conversation", ex.Message, ex);
 		}
 		finally
 		{
+			_pendingStart = null;
 			IsBusy = false;
 			BusyMessage = null;
 			NotifyOfPropertyChange(nameof(CanStart));
@@ -359,6 +355,7 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 	{
 		if (_disposed) return;
 		_disposed = true;
+		_pendingStart?.Cancel();
 		Transcript.CollectionChanged -= OnTranscriptCollectionChanged;
 		StopElapsed();
 		Unsubscribe(_session);
@@ -383,28 +380,22 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 			TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.RunContinuationsAsynchronously,
 			TaskScheduler.Default);
 
-	private RealtimeConversationOptions CreateOptions()
+	private async Task<RealtimeConversationOptions> CreateOptionsAsync(CancellationToken ct)
 	{
-		var variables = new Dictionary<string, object?>(StringComparer.Ordinal);
-		foreach (var entry in DynamicVariables)
-		{
-			var key = entry.Key.Trim();
-			if (key.Length == 0)
-			{
-				throw new FormatException("Dynamic variable keys cannot be empty.");
-			}
+		if (_initiation is null)
+			throw new InvalidOperationException("The call initialization webhook is unavailable.");
+		var caller = DynamicVariableEntry.FindCallerNumber(DynamicVariables);
+		if (string.IsNullOrWhiteSpace(caller))
+			throw new InvalidOperationException("Enter a caller number in Set parameters before starting a conversation.");
 
-			if (!variables.TryAdd(key, entry.Value))
-			{
-				throw new FormatException($"Dynamic variable key '{key}' is duplicated.");
-			}
-		}
+		var calledNumber = DynamicVariableEntry.FindCalledNumber(DynamicVariables);
+		var response = await _initiation.FetchAsync(AgentId, caller, ct, calledNumber);
+		var variables = new Dictionary<string, object?>(response, StringComparer.Ordinal);
+		foreach (var entry in DynamicVariables.Where(v => v.IsOverridden && !DynamicVariableEntry.IsPhoneKey(v.Key)))
+			variables[entry.Key.Trim()] = entry.Value;
 
-		return new RealtimeConversationOptions(
-			AgentId,
-			string.IsNullOrWhiteSpace(BranchId) ? null : BranchId.Trim(),
-			Environment,
-			variables);
+		return new RealtimeConversationOptions(AgentId,
+			string.IsNullOrWhiteSpace(BranchId) ? null : BranchId.Trim(), Environment, variables);
 	}
 
 	private void LoadScenarioVariables(InitialWebhookVariableScenario scenario)
@@ -412,28 +403,29 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 		DynamicVariables.Clear();
 		if (_scenarioValues.TryGetValue(scenario.Key, out var saved))
 		{
-			DynamicVariables.AddRange(saved.Select(v => new DynamicVariableEntry(v.Key, v.Value)));
+			DynamicVariables.AddRange(saved.Select(v => v.Copy()));
 			return;
 		}
 
-		IReadOnlyList<DynamicVariableEntry>? persisted = null;
-		if (_variableStore?.TryLoad(scenario.Key, out var loaded) == true)
-			persisted = loaded;
-		var savedByKey = persisted?
+		var defaults = scenario.Variables.Select(pair =>
+			new DynamicVariableEntry(pair.Key, pair.Value?.ToString() ?? string.Empty)).ToArray();
+		IReadOnlyList<DynamicVariableEntry> rows = defaults;
+		if (_variableStore?.TryLoad(scenario.Key, out var loaded) == true) rows = loaded;
+		var caller = DynamicVariableEntry.FindCallerNumber(rows) ?? DynamicVariableEntry.FindCallerNumber(defaults);
+		DynamicVariables.Add(new DynamicVariableEntry("caller_id", caller ?? string.Empty));
+		if (DynamicVariableEntry.FindCalledNumber(rows) is { } calledNumber)
+			DynamicVariables.Add(new DynamicVariableEntry("called_number", calledNumber));
+		var fields = rows.Where(v => !DynamicVariableEntry.IsPhoneKey(v.Key))
 			.GroupBy(v => v.Key, StringComparer.Ordinal)
-			.ToDictionary(g => g.Key, g => g.Last().Value, StringComparer.Ordinal);
-		var seen = new HashSet<string>(StringComparer.Ordinal);
-		foreach (var variable in scenario.Variables)
+			.Select(group => group.Last().Copy()).ToList();
+		// Older parameter files used caller_id_norm and allowed partial presets.
+		// Current saves include caller_id and preserve the user's removed rows.
+		if (!rows.Any(v => string.Equals(v.Key, "caller_id", StringComparison.OrdinalIgnoreCase)))
 		{
-			seen.Add(variable.Key);
-			var value = savedByKey is not null && savedByKey.TryGetValue(variable.Key, out var stored)
-				? stored
-				: variable.Value?.ToString() ?? string.Empty;
-			DynamicVariables.Add(new DynamicVariableEntry(variable.Key, value));
+			var savedKeys = fields.Select(v => v.Key).ToHashSet(StringComparer.Ordinal);
+			fields.AddRange(defaults.Where(v => !DynamicVariableEntry.IsPhoneKey(v.Key) && !savedKeys.Contains(v.Key)));
 		}
-		if (savedByKey is null) return;
-		foreach (var extra in savedByKey.Where(pair => seen.Add(pair.Key)))
-			DynamicVariables.Add(new DynamicVariableEntry(extra.Key, extra.Value));
+		DynamicVariables.AddRange(fields);
 	}
 
 	private void Subscribe(IRealtimeConversationSession session)

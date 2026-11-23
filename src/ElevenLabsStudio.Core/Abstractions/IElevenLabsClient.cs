@@ -32,5 +32,16 @@ public interface IElevenLabsClient
 		string conversationId,
 		CancellationToken ct = default);
 
+	/// <summary>
+	/// Stream the stored recording of one conversation into
+	/// <paramref name="destination"/>. Streamed rather than returned as a
+	/// byte array because long calls produce recordings large enough that
+	/// buffering them whole would be wasteful.
+	/// </summary>
+	Task DownloadConversationAudioAsync(
+		string conversationId,
+		Stream destination,
+		CancellationToken ct = default);
+
 	Task<IReadOnlyList<Voice>> ListVoicesAsync(CancellationToken ct = default);
 }

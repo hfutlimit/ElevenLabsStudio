@@ -1,3 +1,4 @@
+using System.Text;
 using ElevenLabsStudio.Core.Abstractions;
 using ElevenLabsStudio.Core.Domain;
 
@@ -152,6 +153,55 @@ public sealed class MockElevenLabsClient : IElevenLabsClient
 				$"Mock conversation '{conversationId}' does not exist.",
 				httpStatus: 404);
 		return Task.FromResult(match);
+	}
+
+	public async Task DownloadConversationAudioAsync(
+		string conversationId,
+		Stream destination,
+		CancellationToken ct = default)
+	{
+		ArgumentNullException.ThrowIfNull(destination);
+
+		if (_focusedTestConversations.All(c => c.ConversationId != conversationId))
+		{
+			throw new Core.Exceptions.ElevenLabsException(
+				$"Mock conversation '{conversationId}' has no audio.",
+				httpStatus: 404);
+		}
+
+		await destination.WriteAsync(SilentWav, ct);
+	}
+
+	/// <summary>
+	/// One second of 8 kHz mono 16-bit silence with a valid RIFF header, so
+	/// mock-mode downloads produce a file players can actually open.
+	/// </summary>
+	private static readonly byte[] SilentWav = BuildSilentWav();
+
+	private static byte[] BuildSilentWav()
+	{
+		const int sampleRate = 8_000;
+		var dataLength = sampleRate * 2;
+
+		using var buffer = new MemoryStream(44 + dataLength);
+		using var writer = new BinaryWriter(buffer, Encoding.ASCII, leaveOpen: true);
+		writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+		writer.Write(36 + dataLength);
+		writer.Write(Encoding.ASCII.GetBytes("WAVE"));
+		writer.Write(Encoding.ASCII.GetBytes("fmt "));
+		writer.Write(16);              // PCM header size
+		writer.Write((short)1);        // PCM
+		writer.Write((short)1);        // mono
+		writer.Write(sampleRate);
+		writer.Write(sampleRate * 2);  // byte rate
+		writer.Write((short)2);        // block align
+		writer.Write((short)16);       // bits per sample
+		writer.Write(Encoding.ASCII.GetBytes("data"));
+		writer.Write(dataLength);
+		writer.Write(new byte[dataLength]);
+		writer.Flush();
+
+		return buffer.ToArray();
 	}
 
 	public Task<IReadOnlyList<Voice>> ListVoicesAsync(CancellationToken ct = default) =>

@@ -1,3 +1,5 @@
+using System.IO;
+using System.Text;
 using ElevenLabsStudio.Core.Exceptions;
 using ElevenLabsStudio.Infrastructure.Mock;
 using FluentAssertions;
@@ -144,6 +146,30 @@ public sealed class MockElevenLabsClientTests
 		snapshot.Variables[0].Name.Should().Be("region");
 		snapshot.Variables[0].Value.Should().Be("JP");
 		snapshot.Variables[1].Name.Should().Be("industry");
+	}
+
+	[Fact]
+	public async Task DownloadConversationAudioAsync_writes_a_playable_wav()
+	{
+		using var buffer = new MemoryStream();
+
+		await _client.DownloadConversationAudioAsync("conv_2026_09_17_001", buffer);
+
+		var bytes = buffer.ToArray();
+		Encoding.ASCII.GetString(bytes, 0, 4).Should().Be("RIFF");
+		Encoding.ASCII.GetString(bytes, 8, 4).Should().Be("WAVE");
+		bytes.Length.Should().BeGreaterThan(44, "the header alone is not a recording");
+	}
+
+	[Fact]
+	public async Task DownloadConversationAudioAsync_throws_404_for_unknown_conversation()
+	{
+		using var buffer = new MemoryStream();
+
+		var act = () => _client.DownloadConversationAudioAsync("conv_missing", buffer);
+
+		await act.Should().ThrowAsync<ElevenLabsException>()
+			.Where(ex => ex.HttpStatus == 404);
 	}
 
 	[Fact]

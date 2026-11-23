@@ -43,16 +43,15 @@ docs/                                # 与 AgentBoard `ElevenLabs Specs/` 同步
 ### 配置 API Key
 
 ```
-# 选项 A：环境变量（推荐，不入 git）
+# ElevenLabs API
 $env:ELEVENLABS_API_KEY = "your_key_here"
-
-# 选项 B：写入 src/ElevenLabsStudio/appsettings.json
-{
-  "ElevenLabs": {
-    "ApiKey": "your_key_here"
-  }
-}
 ```
+
+Staging Phone Agent 的 initiation webhook 使用单独的凭据。客户端启动通话时，从当前 Windows 用户的 `%LOCALAPPDATA%\ElevenLabsStudio\webhook.local.json` 读取 `apiKeyBase64`（UTF-8 密钥的 Base64 编码）。配置文件应保存在该用户目录中，Base64 可以解码还原。
+
+在 **Live conversation → Set parameters** 中为当前场景填写来电号码。每次开始通话，Studio 都会先调用开发环境的 initiation webhook。默认使用本次返回的动态变量，在每行的 **Source** 下拉框中选择 **Override** 即可填写本地值（可以为空）；切回 **Webhook** 后输入框会隐藏，已填写的值会保留。点击 **Save parameters** 会把号码、选择和填写的值按场景保存到 `%LOCALAPPDATA%\ElevenLabsStudio\dynamic-variables.json`。初始化请求失败时，修正号码、密钥或连接后可重新开始。
+
+如果场景配置的 JSON 已损坏，下次点击 **Save parameters** 会重新保存当前场景，并提示原文件的备份路径（同目录下的 `.bak` 文件）。如文件被占用或缺少写入权限，本次编辑仍可用于试聊，解除占用或恢复权限后可再次保存。
 
 ### 构建 & 运行
 

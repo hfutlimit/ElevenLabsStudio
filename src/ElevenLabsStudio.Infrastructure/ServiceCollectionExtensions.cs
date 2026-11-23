@@ -67,6 +67,11 @@ public static class ServiceCollectionExtensions
 		services.AddSingleton<IRealtimeSessionCredentialProvider>(sp =>
 			sp.GetRequiredService<ElevenLabsRealtimeCredentialProvider>());
 
+		services.AddHttpClient<IConversationInitiationClient, ConversationInitiationClient>(
+			client => client.Timeout = TimeSpan.FromSeconds(15))
+			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+			.RedactLoggedHeaders(new[] { "X-API-KEY" });
+
 		// Single IElevenLabsClient facade — delegates to mock or real
 		// per call, based on the live ElevenLabsOptions value.
 		services.AddSingleton<IElevenLabsClient, RuntimeClient>();

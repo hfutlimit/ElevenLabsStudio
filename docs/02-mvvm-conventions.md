@@ -17,8 +17,8 @@
 ### Service (`Core/Abstractions/` + `Infrastructure/`)
 - 接口在 `Core/Abstractions/`，实现在 `Infrastructure/`
 - 返回领域模型，不返回 ElevenLabs DTO
-- 每个方法必须有 `CancellationToken` 参数
-- 抛 `ElevenLabsException` / `ElevenLabsRateLimitException`，不抛 `HttpRequestException` 给 UI
+- 可取消的异步服务方法接收并传递 `CancellationToken`。同步模态文件选择器通过用户关闭或取消对话框返回。
+- ElevenLabs API 客户端使用 `ElevenLabsException` / `ElevenLabsRateLimitException`。独立的 initiation webhook 在错误消息中保留 HTTP 状态码，并分别报告本地配置错误、连接失败和超时。
 
 ## 命名
 

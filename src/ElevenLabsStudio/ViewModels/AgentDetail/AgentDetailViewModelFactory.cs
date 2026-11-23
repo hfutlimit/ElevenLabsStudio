@@ -40,6 +40,7 @@ public sealed class AgentDetailViewModelFactory : IAgentDetailViewModelFactory
 	private readonly ILogger<LiveConversationViewModel>? _liveLogger;
 	private readonly IWindowManager? _windows;
 	private readonly IDynamicVariableStore? _variableStore;
+	private readonly IConversationInitiationClient? _initiation;
 
 	public AgentDetailViewModelFactory(
 		IElevenLabsClient client,
@@ -52,7 +53,8 @@ public sealed class AgentDetailViewModelFactory : IAgentDetailViewModelFactory
 		IClockService? clock = null,
 		ILogger<LiveConversationViewModel>? liveLogger = null,
 		IWindowManager? windows = null,
-		IDynamicVariableStore? variableStore = null)
+		IDynamicVariableStore? variableStore = null,
+		IConversationInitiationClient? initiation = null)
 	{
 		_client = client;
 		_suggestions = suggestions;
@@ -65,6 +67,7 @@ public sealed class AgentDetailViewModelFactory : IAgentDetailViewModelFactory
 		_liveLogger = liveLogger;
 		_windows = windows;
 		_variableStore = variableStore;
+		_initiation = initiation;
 	}
 
 	public AgentDetailViewModel Create(Agent agent) => new(
@@ -79,5 +82,6 @@ public sealed class AgentDetailViewModelFactory : IAgentDetailViewModelFactory
 		_clock,
 		_liveLogger,
 		_windows,
-		_variableStore);
+		_variableStore,
+		_initiation);
 }

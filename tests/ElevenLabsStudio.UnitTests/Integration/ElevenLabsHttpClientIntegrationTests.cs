@@ -1,4 +1,6 @@
+using System.IO;
 using System.Net.Http;
+using System.Text;
 using ElevenLabsStudio.Core.Domain;
 using ElevenLabsStudio.Infrastructure;
 using ElevenLabsStudio.Infrastructure.Http;
@@ -318,6 +320,39 @@ public sealed class ElevenLabsHttpClientIntegrationTests
 
 		server.Captured[0].Headers.Should().ContainKey("Accept");
 		server.Captured[0].Headers["Accept"].Should().Contain("application/json");
+	}
+
+	[Fact]
+	public async Task DownloadConversationAudioAsync_streams_the_recording_and_sends_the_key()
+	{
+		await using var server = new HttpTestServer();
+		server.Enqueue(200, "RIFF-fake-recording", contentType: "audio/wav");
+		var client = NewClient(server, apiKey: "audio-key");
+
+		using var destination = new MemoryStream();
+		await client.DownloadConversationAudioAsync("conv_audio_1", destination);
+
+		Encoding.UTF8.GetString(destination.ToArray()).Should().Be("RIFF-fake-recording");
+		var sent = server.Captured[0];
+		sent.Method.Should().Be("GET");
+		sent.Path.Should().Be("/v1/convai/conversations/conv_audio_1/audio");
+		sent.Headers["xi-api-key"].Should().Be("audio-key");
+		sent.Headers["Accept"].Should().Contain("audio/");
+	}
+
+	[Fact]
+	public async Task DownloadConversationAudioAsync_maps_missing_recording_to_404()
+	{
+		await using var server = new HttpTestServer();
+		server.Enqueue(404, """{"detail":{"message":"conversation has no audio","status":"not_found"}}""");
+		var client = NewClient(server);
+
+		using var destination = new MemoryStream();
+		var act = () => client.DownloadConversationAudioAsync("conv_no_audio", destination);
+
+		var ex = (await act.Should().ThrowAsync<Core.Exceptions.ElevenLabsException>()).Which;
+		ex.HttpStatus.Should().Be(404);
+		ex.Message.Should().Contain("conversation has no audio");
 	}
 }
 

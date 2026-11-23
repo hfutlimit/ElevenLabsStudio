@@ -9,7 +9,8 @@ public interface IDynamicVariableStore
 {
 	bool TryLoad(string scenarioKey, out IReadOnlyList<DynamicVariableEntry> variables);
 
-	void Save(string scenarioKey, IReadOnlyList<DynamicVariableEntry> variables);
+	/// <returns>The original file's backup path when a damaged file was replaced; otherwise null.</returns>
+	string? Save(string scenarioKey, IReadOnlyList<DynamicVariableEntry> variables);
 }
 
 /// <summary>
@@ -18,6 +19,7 @@ public interface IDynamicVariableStore
 /// </summary>
 public sealed class JsonDynamicVariableStore : IDynamicVariableStore
 {
+	private static readonly Lock SaveLock = new();
 	private static readonly JsonSerializerOptions JsonOptions = new()
 	{
 		WriteIndented = true,
@@ -44,14 +46,9 @@ public sealed class JsonDynamicVariableStore : IDynamicVariableStore
 		DynamicVariableFile file;
 		try
 		{
-			file = JsonSerializer.Deserialize<DynamicVariableFile>(File.ReadAllText(_path), JsonOptions)
-				?? new DynamicVariableFile();
+			file = ReadFile();
 		}
-		catch (JsonException)
-		{
-			return false;
-		}
-		catch (IOException)
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
 		{
 			return false;
 		}
@@ -60,37 +57,58 @@ public sealed class JsonDynamicVariableStore : IDynamicVariableStore
 			return false;
 		variables = rows
 			.Where(row => !string.IsNullOrWhiteSpace(row.Key))
-			.Select(row => new DynamicVariableEntry(row.Key.Trim(), row.Value ?? string.Empty))
+			.Select(row => new DynamicVariableEntry(row.Key.Trim(), row.Value ?? string.Empty, row.IsOverridden))
 			.ToArray();
 		return variables.Count > 0;
 	}
 
-	public void Save(string scenarioKey, IReadOnlyList<DynamicVariableEntry> variables)
+	public string? Save(string scenarioKey, IReadOnlyList<DynamicVariableEntry> variables)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(scenarioKey);
-		var file = new DynamicVariableFile();
-		if (File.Exists(_path))
+		lock (SaveLock)
 		{
+			var exists = File.Exists(_path);
+			string? backupPath = null;
+			DynamicVariableFile file;
 			try
 			{
-				file = JsonSerializer.Deserialize<DynamicVariableFile>(File.ReadAllText(_path), JsonOptions)
-					?? new DynamicVariableFile();
+				file = exists ? ReadFile() : new DynamicVariableFile();
 			}
 			catch (JsonException)
 			{
+				backupPath = $"{Path.GetFullPath(_path)}.{Guid.NewGuid():N}.bak";
 				file = new DynamicVariableFile();
 			}
-		}
-
-		file.Scenarios ??= new Dictionary<string, List<DynamicVariableRow>>(StringComparer.Ordinal);
-		file.Scenarios[scenarioKey] = variables
-			.Select(v => new DynamicVariableRow { Key = v.Key, Value = v.Value })
-			.ToList();
-
-		var directory = Path.GetDirectoryName(_path);
-		if (!string.IsNullOrEmpty(directory))
+			file.Scenarios ??= new Dictionary<string, List<DynamicVariableRow>>(StringComparer.Ordinal);
+			file.Scenarios[scenarioKey] = variables
+				.Select(v => new DynamicVariableRow { Key = v.Key, Value = v.Value, IsOverridden = v.IsOverridden })
+				.ToList();
+			var directory = Path.GetDirectoryName(Path.GetFullPath(_path))!;
 			Directory.CreateDirectory(directory);
-		File.WriteAllText(_path, JsonSerializer.Serialize(file, JsonOptions));
+			var tempPath = Path.Combine(directory, Path.GetRandomFileName());
+			var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+			try
+			{
+				using (stream)
+					JsonSerializer.Serialize(stream, file, JsonOptions);
+				if (exists)
+					File.Replace(tempPath, _path, backupPath);
+				else
+					File.Move(tempPath, _path);
+			}
+			finally
+			{
+				File.Delete(tempPath);
+			}
+			return backupPath;
+		}
+	}
+
+	private DynamicVariableFile ReadFile()
+	{
+		using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+		return JsonSerializer.Deserialize<DynamicVariableFile>(stream, JsonOptions)
+			?? throw new JsonException("Expected a scenario parameters object.");
 	}
 
 	private sealed class DynamicVariableFile
@@ -103,5 +121,6 @@ public sealed class JsonDynamicVariableStore : IDynamicVariableStore
 	{
 		public string Key { get; set; } = string.Empty;
 		public string Value { get; set; } = string.Empty;
+		public bool IsOverridden { get; set; }
 	}
 }

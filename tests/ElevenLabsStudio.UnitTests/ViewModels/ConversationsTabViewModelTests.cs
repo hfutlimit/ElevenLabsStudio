@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net.Http;
 using ElevenLabsStudio.Core.Abstractions;
 using ElevenLabsStudio.Core.Domain;
@@ -188,6 +189,128 @@ public sealed class ConversationsTabViewModelTests
 		vm.Turns.Should().ContainSingle(turn => turn.Text == "recovered");
 		vm.HasNoTranscript.Should().BeFalse();
 	}
+
+	[Fact]
+	public void CanDownloadAudio_is_false_without_a_selected_conversation()
+	{
+		var vm = Build(Substitute.For<IElevenLabsClient>());
+
+		vm.CanDownloadAudio.Should().BeFalse();
+	}
+
+	[Fact]
+	public async Task DownloadAudioAsync_writes_the_recording_to_the_chosen_path()
+	{
+		var path = TempWavPath();
+		var payload = new byte[] { 0x52, 0x49, 0x46, 0x46, 0x00, 0x01 };
+		var client = Substitute.For<IElevenLabsClient>();
+		client.GetConversationAsync("c1", Arg.Any<CancellationToken>())
+			.Returns(Conversation("c1"));
+		client.DownloadConversationAudioAsync("c1", Arg.Any<Stream>(), Arg.Any<CancellationToken>())
+			.Returns(call =>
+			{
+				call.ArgAt<Stream>(1).Write(payload);
+				return Task.CompletedTask;
+			});
+		var dialog = Substitute.For<IDialogService>();
+		dialog.PickSaveFilePath(Arg.Any<string>(), Arg.Any<string>()).Returns(path);
+		var vm = Build(client, dialog);
+		await vm.SelectConversationAsync(Conversation("c1"));
+		vm.CanDownloadAudio.Should().BeTrue("a selected conversation can be downloaded");
+
+		try
+		{
+			await vm.DownloadAudioAsync();
+
+			File.ReadAllBytes(path).Should().Equal(payload);
+			await dialog.Received().ShowInfoAsync(
+				"Audio saved", $"Saved to {path}", Arg.Any<CancellationToken>());
+			vm.IsAudioDownloading.Should().BeFalse();
+			vm.CanDownloadAudio.Should().BeTrue();
+		}
+		finally
+		{
+			if (File.Exists(path)) File.Delete(path);
+		}
+	}
+
+	[Fact]
+	public async Task DownloadAudioAsync_suggests_the_conversation_id_as_the_file_name()
+	{
+		var client = Substitute.For<IElevenLabsClient>();
+		client.GetConversationAsync("c1", Arg.Any<CancellationToken>())
+			.Returns(Conversation("c1"));
+		var dialog = Substitute.For<IDialogService>();
+		dialog.PickSaveFilePath(Arg.Any<string>(), Arg.Any<string>()).Returns((string?)null);
+		var vm = Build(client, dialog);
+		await vm.SelectConversationAsync(Conversation("c1"));
+
+		await vm.DownloadAudioAsync();
+
+		dialog.Received().PickSaveFilePath("c1.wav", Arg.Any<string>());
+		await client.DidNotReceiveWithAnyArgs()
+			.DownloadConversationAudioAsync(default!, default!, default);
+	}
+
+	[Fact]
+	public async Task DownloadAudioAsync_exposes_a_busy_state_until_the_stream_finishes()
+	{
+		var path = TempWavPath();
+		var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var client = Substitute.For<IElevenLabsClient>();
+		client.GetConversationAsync("c1", Arg.Any<CancellationToken>())
+			.Returns(Conversation("c1"));
+		client.DownloadConversationAudioAsync("c1", Arg.Any<Stream>(), Arg.Any<CancellationToken>())
+			.Returns(pending.Task);
+		var dialog = Substitute.For<IDialogService>();
+		dialog.PickSaveFilePath(Arg.Any<string>(), Arg.Any<string>()).Returns(path);
+		var vm = Build(client, dialog);
+		await vm.SelectConversationAsync(Conversation("c1"));
+
+		try
+		{
+			var download = vm.DownloadAudioAsync();
+
+			vm.IsAudioDownloading.Should().BeTrue();
+			vm.CanDownloadAudio.Should().BeFalse(
+				"a second click while streaming would interleave two files");
+
+			pending.SetResult();
+			await download;
+			vm.IsAudioDownloading.Should().BeFalse();
+			vm.CanDownloadAudio.Should().BeTrue();
+		}
+		finally
+		{
+			if (File.Exists(path)) File.Delete(path);
+		}
+	}
+
+	[Fact]
+	public async Task DownloadAudioAsync_removes_the_partial_file_when_the_request_fails()
+	{
+		var path = TempWavPath();
+		var client = Substitute.For<IElevenLabsClient>();
+		client.GetConversationAsync("c1", Arg.Any<CancellationToken>())
+			.Returns(Conversation("c1"));
+		client.DownloadConversationAudioAsync("c1", Arg.Any<Stream>(), Arg.Any<CancellationToken>())
+			.Returns<Task>(_ => throw new ElevenLabsException("no audio", 404));
+		var dialog = Substitute.For<IDialogService>();
+		dialog.PickSaveFilePath(Arg.Any<string>(), Arg.Any<string>()).Returns(path);
+		var vm = Build(client, dialog);
+		await vm.SelectConversationAsync(Conversation("c1"));
+
+		await vm.DownloadAudioAsync();
+
+		File.Exists(path).Should().BeFalse(
+			"a truncated wav left on disk would look like a successful download");
+		await dialog.Received().ShowErrorAsync(
+			"Download failed", "HTTP 404: no audio", Arg.Any<CancellationToken>());
+		vm.IsAudioDownloading.Should().BeFalse();
+	}
+
+	private static string TempWavPath() =>
+		Path.Combine(Path.GetTempPath(), $"els-audio-{Guid.NewGuid():N}.wav");
 
 	[Fact]
 	public async Task Clearing_selection_cancels_the_request_and_clears_turns()

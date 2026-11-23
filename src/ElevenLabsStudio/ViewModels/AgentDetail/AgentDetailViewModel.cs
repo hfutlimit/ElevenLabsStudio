@@ -91,7 +91,8 @@ public sealed class AgentDetailViewModel : ScreenBase, IHandle<AgentUpdatedEvent
 		IClockService? clock = null,
 		ILogger<LiveConversationViewModel>? liveLogger = null,
 		IWindowManager? windows = null,
-		IDynamicVariableStore? variableStore = null)
+		IDynamicVariableStore? variableStore = null,
+		IConversationInitiationClient? initiation = null)
 	{
 		Agent = agent;
 		_client = client;
@@ -114,7 +115,8 @@ public sealed class AgentDetailViewModel : ScreenBase, IHandle<AgentUpdatedEvent
 				clock,
 				liveLogger ?? NullLogger<LiveConversationViewModel>.Instance,
 				windows,
-				variableStore);
+				variableStore,
+				initiation);
 		}
 
 		// IsDirty is a computed aggregate over the four editable tabs, but

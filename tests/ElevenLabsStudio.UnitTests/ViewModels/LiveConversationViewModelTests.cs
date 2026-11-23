@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text.Json;
 using ElevenLabsStudio.Services;
 using IWindowManager = Caliburn.Micro.IWindowManager;
 using ElevenLabsStudio.Core.Abstractions;
@@ -13,6 +12,22 @@ namespace ElevenLabsStudio.UnitTests.ViewModels;
 
 public sealed class LiveConversationViewModelTests
 {
+	[Fact]
+	public async Task Missing_initiation_service_blocks_the_realtime_session_and_explains_the_failure()
+	{
+		var client = Substitute.For<IRealtimeConversationClient>();
+		var dialog = Substitute.For<IDialogService>();
+		using var vm = new LiveConversationViewModel(SampleAgent(), client, dialog,
+			new ManualClockService(), NullLogger<LiveConversationViewModel>.Instance);
+
+		await vm.StartAsync();
+
+		await client.DidNotReceiveWithAnyArgs().StartAsync(default!);
+		await dialog.Received(1).ShowErrorAsync(Arg.Any<string>(), Arg.Is<string>(s => s.Contains("webhook")));
+		vm.Status.Should().Be(RealtimeConversationStatus.Failed);
+		vm.CanStart.Should().BeTrue();
+	}
+
 	[Theory]
 	[InlineData(true, "updated")]
 	[InlineData(false, "2601234567")]
@@ -26,13 +41,11 @@ public sealed class LiveConversationViewModelTests
 		windows.ShowDialogAsync(Arg.Any<object>()).Returns(async call =>
 		{
 			var editor = (DynamicVariablesDialogViewModel)call.ArgAt<object>(0);
-			editor.DynamicVariables.Single(v => v.Key == "caller_id_norm").Value = "updated";
+			editor.CallerNumber = "updated";
 			if (save) await editor.SaveAsync();
 			return (bool?)save;
 		});
-		using var vm = new LiveConversationViewModel(SampleAgent(), client,
-			Substitute.For<IDialogService>(), new ManualClockService(),
-			NullLogger<LiveConversationViewModel>.Instance, windows);
+		using var vm = NewViewModel(client, windows);
 		await vm.EditDynamicVariablesAsync();
 		await vm.StartAsync();
 		sent!.DynamicVariables["caller_id_norm"].Should().Be(expected);
@@ -44,23 +57,47 @@ public sealed class LiveConversationViewModelTests
 	public async Task Parameter_dialog_rejects_empty_or_duplicate_names(string secondKey)
 	{
 		var editor = new DynamicVariablesDialogViewModel("Contact found",
-			new[] { new DynamicVariableEntry("name", "one"), new DynamicVariableEntry(secondKey, "two") });
+			new[] { new DynamicVariableEntry("caller_id", "123"), new DynamicVariableEntry("name", "one"), new DynamicVariableEntry(secondKey, "two") });
 		await editor.SaveAsync();
 		editor.Result.Should().BeNull();
 		editor.Error.Should().NotBeNullOrEmpty();
 	}
 
 	[Fact]
+	public async Task Parameter_dialog_accepts_added_variables_and_drops_removed_ones()
+	{
+		var editor = new DynamicVariablesDialogViewModel("Contact found",
+			new[] { new DynamicVariableEntry("caller_id", "2601234567"), new DynamicVariableEntry("old", "remove") });
+
+		editor.AddVariable();
+		editor.DynamicVariables.Should().HaveCount(2);
+		var added = editor.DynamicVariables[1];
+		added.Key.Should().Be("var2");
+		added.Value.Should().BeEmpty();
+
+		added.Key = "custom_note";
+		added.Value = "hello";
+		editor.RemoveVariable(editor.DynamicVariables[0]);
+		await editor.SaveAsync();
+
+		editor.Result!.Where(v => v.Key != "caller_id").Should().ContainSingle()
+			.Which.Should().BeEquivalentTo(new DynamicVariableEntry("custom_note", "hello"));
+	}
+
+	[Fact]
 	public void Switching_contact_scenarios_retains_each_scenarios_edited_values()
 	{
 		var vm = NewViewModel(Substitute.For<IRealtimeConversationClient>());
-		vm.DynamicVariables.Single(v => v.Key == "caller_id_norm").Value = "111";
+		vm.DynamicVariables.Single(v => v.Key == "caller_id").Value = "111";
+		vm.DynamicVariables.Single(v => v.Key == "contact_name").IsOverridden = true;
 		vm.SelectedVariableScenario = vm.VariableScenarios[1];
-		vm.DynamicVariables.Single(v => v.Key == "caller_id_norm").Value = "222";
+		vm.DynamicVariables.Single(v => v.Key == "caller_id").Value = "222";
 		vm.SelectedVariableScenario = vm.VariableScenarios[0];
-		vm.DynamicVariables.Single(v => v.Key == "caller_id_norm").Value.Should().Be("111");
+		vm.DynamicVariables.Single(v => v.Key == "caller_id").Value.Should().Be("111");
+		vm.DynamicVariables.Single(v => v.Key == "contact_name").IsOverridden.Should().BeTrue();
 		vm.SelectedVariableScenario = vm.VariableScenarios[1];
-		vm.DynamicVariables.Single(v => v.Key == "caller_id_norm").Value.Should().Be("222");
+		vm.DynamicVariables.Single(v => v.Key == "caller_id").Value.Should().Be("222");
+		vm.DynamicVariables.Single(v => v.Key == "contact_name").IsOverridden.Should().BeFalse();
 	}
 
 	private static Agent SampleAgent() => new(
@@ -92,7 +129,10 @@ public sealed class LiveConversationViewModelTests
 				"email_by_phone",
 				"account_id_by_phone",
 				"contact_id_by_phone",
-				"caller_id_norm",
+				"caller_id",
+				"support_status",
+				"next_support_open_time",
+				"next_support_open_time_display",
 			]);
 		vm.DynamicVariables.Single(variable => variable.Key == "lookup_status").Value.Should().Be("found");
 		vm.DynamicVariables.Single(variable => variable.Key == "contact_name").Value.Should().Be("Joe Messia");
@@ -102,7 +142,31 @@ public sealed class LiveConversationViewModelTests
 		vm.DynamicVariables.Single(variable => variable.Key == "email_by_phone").Value.Should().Be("csmith+5@transfinder.com");
 		vm.DynamicVariables.Single(variable => variable.Key == "account_id_by_phone").Value.Should().Be("56f9282d-a970-f111-842b-0e9e16a6d2ed");
 		vm.DynamicVariables.Single(variable => variable.Key == "contact_id_by_phone").Value.Should().Be("be1f0915-a17b-f111-842b-0e9e16a6d2ed");
-		vm.DynamicVariables.Single(variable => variable.Key == "caller_id_norm").Value.Should().Be("2601234567");
+		vm.DynamicVariables.Single(variable => variable.Key == "caller_id").Value.Should().Be("2601234567");
+		vm.DynamicVariables.Single(variable => variable.Key == "support_status").Value.Should().Be("open");
+		vm.DynamicVariables.Single(variable => variable.Key == "next_support_open_time").Value
+			.Should().MatchRegex(@"^\d{4}-\d{2}-\d{2}T12:00:00-0[45]:00$");
+		vm.DynamicVariables.Single(variable => variable.Key == "next_support_open_time_display").Value
+			.Should().Be("at 12 PM Eastern Time");
+	}
+
+	[Theory]
+	[InlineData("2026-11-05T01:00:00+08:00", "2026-11-04T12:00:00-05:00")]
+	[InlineData("2026-07-15T09:00:00+08:00", "2026-07-14T12:00:00-04:00")]
+	[InlineData("2026-03-08T00:30:00-05:00", "2026-03-08T12:00:00-04:00")]
+	[InlineData("2026-11-01T00:30:00-04:00", "2026-11-01T12:00:00-05:00")]
+	public void Both_scenarios_default_support_fields_to_noon_eastern_today(string instant, string expectedNoon)
+	{
+		var scenarios = ReferenceTesterInitialWebhookVariables.CreateScenarios(
+			DateTimeOffset.Parse(instant, System.Globalization.CultureInfo.InvariantCulture));
+
+		scenarios.Should().HaveCount(2);
+		foreach (var scenario in scenarios)
+		{
+			scenario.Variables["support_status"].Should().Be("open");
+			scenario.Variables["next_support_open_time"].Should().Be(expectedNoon);
+			scenario.Variables["next_support_open_time_display"].Should().Be("at 12 PM Eastern Time");
+		}
 	}
 
 	[Fact]
@@ -121,7 +185,12 @@ public sealed class LiveConversationViewModelTests
 		vm.DynamicVariables.Single(variable => variable.Key == "email_by_phone").Value.Should().BeEmpty();
 		vm.DynamicVariables.Single(variable => variable.Key == "account_id_by_phone").Value.Should().BeEmpty();
 		vm.DynamicVariables.Single(variable => variable.Key == "contact_id_by_phone").Value.Should().BeEmpty();
-		vm.DynamicVariables.Single(variable => variable.Key == "caller_id_norm").Value.Should().Be("2601234567");
+		vm.DynamicVariables.Single(variable => variable.Key == "caller_id").Value.Should().Be("2601234567");
+		vm.DynamicVariables.Single(variable => variable.Key == "support_status").Value.Should().Be("open");
+		vm.DynamicVariables.Single(variable => variable.Key == "next_support_open_time").Value
+			.Should().MatchRegex(@"^\d{4}-\d{2}-\d{2}T12:00:00-0[45]:00$");
+		vm.DynamicVariables.Single(variable => variable.Key == "next_support_open_time_display").Value
+			.Should().Be("at 12 PM Eastern Time");
 	}
 
 	[Fact]
@@ -138,13 +207,13 @@ public sealed class LiveConversationViewModelTests
 	{
 		var vm = NewViewModel(Substitute.For<IRealtimeConversationClient>());
 
-		vm.DynamicVariables.Should().HaveCount(9);
+		vm.DynamicVariables.Should().HaveCount(12);
 		vm.DynamicVariables.Should().ContainSingle(variable =>
-			variable.Key == "caller_id_norm" && variable.Value == "2601234567");
+			variable.Key == "caller_id" && variable.Value == "2601234567");
 
 		vm.SelectedVariableScenario = vm.VariableScenarios.Single(scenario => scenario.Key == "not_found");
 
-		vm.DynamicVariables.Should().HaveCount(9);
+		vm.DynamicVariables.Should().HaveCount(12);
 		vm.DynamicVariables.Should().ContainSingle(variable =>
 			variable.Key == "lookup_status" && variable.Value == "not_found");
 		vm.DynamicVariables.Should().ContainSingle(variable =>
@@ -175,7 +244,7 @@ public sealed class LiveConversationViewModelTests
 		// Give the fire-and-forget DisposeAsync continuation a turn.
 		await Task.Yield();
 
-		vm.CanStart.Should().BeTrue("the dead view model must not hold a session");
+		vm.CanStart.Should().BeFalse();
 		session.DisposeCount.Should().Be(1);
 		await client.Received(1).StartAsync(
 			Arg.Any<RealtimeConversationOptions>(),
@@ -210,17 +279,12 @@ public sealed class LiveConversationViewModelTests
 				options = call.ArgAt<RealtimeConversationOptions>(0);
 				return session;
 			});
-		var vm = new LiveConversationViewModel(
-			SampleAgent(),
-			client,
-			Substitute.For<IDialogService>(),
-			new ManualClockService(),
-			NullLogger<LiveConversationViewModel>.Instance);
+		var vm = NewViewModel(client);
 		vm.BranchId = "branch_live";
 		vm.Environment = "staging";
 		vm.DynamicVariables.Clear();
-		vm.DynamicVariables.Add(new DynamicVariableEntry("caller_id_norm", "2601234567"));
-		vm.DynamicVariables.Add(new DynamicVariableEntry("attempts", "3"));
+		vm.DynamicVariables.Add(new DynamicVariableEntry("caller_id", "2601234567"));
+		vm.DynamicVariables.Add(new DynamicVariableEntry("attempts", "3", true));
 
 		await vm.StartAsync();
 
@@ -308,7 +372,11 @@ public sealed class LiveConversationViewModelTests
 		windows.ShowDialogAsync(Arg.Any<object>()).Returns(async call =>
 		{
 			var editor = (DynamicVariablesDialogViewModel)call.ArgAt<object>(0);
-			editor.DynamicVariables.Single(v => v.Key == "contact_name").Value = "Saved Name";
+			editor.CallerNumber = "+15551112222";
+			var name = editor.DynamicVariables.Single(v => v.Key == "contact_name");
+			name.Value = "Saved Name";
+			name.IsOverridden = true;
+			editor.RemoveVariable(editor.DynamicVariables.Single(v => v.Key == "email_by_phone"));
 			await editor.SaveAsync();
 			return (bool?)true;
 		});
@@ -321,7 +389,10 @@ public sealed class LiveConversationViewModelTests
 			}
 
 			using var reloaded = NewViewModel(Substitute.For<IRealtimeConversationClient>(), variables: store);
+			reloaded.DynamicVariables.Single(v => v.Key == "caller_id").Value.Should().Be("+15551112222");
 			reloaded.DynamicVariables.Single(v => v.Key == "contact_name").Value.Should().Be("Saved Name");
+			reloaded.DynamicVariables.Single(v => v.Key == "contact_name").IsOverridden.Should().BeTrue();
+			reloaded.DynamicVariables.Should().NotContain(v => v.Key == "email_by_phone");
 			reloaded.DynamicVariables.Single(v => v.Key == "lookup_status").Value.Should().Be("found");
 		}
 		finally
@@ -330,17 +401,164 @@ public sealed class LiveConversationViewModelTests
 		}
 	}
 
+	[Fact]
+	public async Task Saving_after_corruption_restores_the_scenario_and_reports_the_original_file_backup()
+	{
+		var directory = Directory.CreateTempSubdirectory("els-recovery-");
+		var path = Path.Combine(directory.FullName, "dynamic-variables.json");
+		const string damaged = "{ \"scenarios\":";
+		try
+		{
+			File.WriteAllText(path, damaged);
+			var windows = Substitute.For<IWindowManager>();
+			windows.ShowDialogAsync(Arg.Any<object>()).Returns(async call =>
+			{
+				var editor = call.ArgAt<DynamicVariablesDialogViewModel>(0);
+				editor.CallerNumber = "+12125550101";
+				await editor.SaveAsync();
+				return (bool?)true;
+			});
+			var dialogs = Substitute.For<IDialogService>();
+			using var vm = new LiveConversationViewModel(SampleAgent(), Substitute.For<IRealtimeConversationClient>(),
+				dialogs, new ManualClockService(), NullLogger<LiveConversationViewModel>.Instance, windows,
+				new JsonDynamicVariableStore(path));
+			await vm.EditDynamicVariablesAsync();
+			await vm.EditDynamicVariablesAsync();
+
+			var reopened = new JsonDynamicVariableStore(path);
+			Assert.True(reopened.TryLoad("found", out var rows));
+			Assert.Contains(rows, row => row.Key == "caller_id" && row.Value == "+12125550101");
+			var backup = Assert.Single(directory.EnumerateFiles("*.bak"));
+			Assert.Equal(damaged, File.ReadAllText(backup.FullName));
+			await dialogs.Received(1).ShowInfoAsync(Arg.Any<string>(),
+				Arg.Is<string>(message => message.Contains(backup.FullName)), Arg.Any<CancellationToken>());
+		}
+		finally
+		{
+			directory.Delete(recursive: true);
+		}
+	}
+
+	[Fact]
+	public async Task Legacy_parameters_keep_the_caller_and_edited_values_without_enabling_overrides()
+	{
+		var path = Path.Combine(Path.GetTempPath(), $"els-vars-{Guid.NewGuid():N}.json");
+		try
+		{
+			await File.WriteAllTextAsync(path, """
+				{"scenarios":{"found":[{"key":"caller_id_norm","value":"+15551110000"},
+					{"key":"contact_name","value":"Old name"},{"key":"contact_name","value":"Last saved name"}]}}
+				""");
+			using var vm = NewViewModel(Substitute.For<IRealtimeConversationClient>(), variables: new JsonDynamicVariableStore(path));
+			vm.DynamicVariables.Single(v => v.Key == "caller_id").Value.Should().Be("+15551110000");
+			vm.DynamicVariables.Should().NotContain(v => v.Key == "caller_id_norm");
+			vm.DynamicVariables.Single(v => v.Key == "contact_name").Value.Should().Be("Last saved name");
+			vm.DynamicVariables.Should().ContainSingle(v => v.Key == "lookup_status");
+			vm.DynamicVariables.Should().OnlyContain(v => !v.IsOverridden);
+		}
+		finally
+		{
+			File.Delete(path);
+		}
+	}
+
 	private static LiveConversationViewModel NewViewModel(
 		IRealtimeConversationClient client,
 		IWindowManager? windows = null,
-		IDynamicVariableStore? variables = null) => new(
+		IDynamicVariableStore? variables = null,
+		IConversationInitiationClient? initiation = null) => new(
 		SampleAgent(),
 		client,
 		Substitute.For<IDialogService>(),
 		new ManualClockService(),
 		NullLogger<LiveConversationViewModel>.Instance,
 		windows,
-		variables);
+		variables,
+		initiation ?? SuccessfulInitiation());
+
+	private static IConversationInitiationClient SuccessfulInitiation()
+	{
+		var initiation = Substitute.For<IConversationInitiationClient>();
+		initiation.FetchAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<string?>())
+			.Returns(call => new Dictionary<string, object?> { ["caller_id_norm"] = call.ArgAt<string>(1) });
+		return initiation;
+	}
+
+	[Fact]
+	public async Task Retry_and_next_conversation_each_fetch_fresh_data_before_starting_audio()
+	{
+		var initiation = Substitute.For<IConversationInitiationClient>();
+		var first = new TaskCompletionSource<IReadOnlyDictionary<string, object?>>();
+		initiation.FetchAsync("agent_live", "+15551001", Arg.Any<CancellationToken>(), "+15552002")
+			.Returns(first.Task,
+				Task.FromResult<IReadOnlyDictionary<string, object?>>(new Dictionary<string, object?>
+				{
+					["contact_name"] = "First lookup", ["server_only"] = 41, ["caller_id_norm"] = "normalized",
+				}),
+				Task.FromResult<IReadOnlyDictionary<string, object?>>(new Dictionary<string, object?>
+				{
+					["contact_name"] = "Second lookup", ["server_only"] = 42, ["caller_id_norm"] = "normalized",
+				}));
+		var client = Substitute.For<IRealtimeConversationClient>();
+		var calls = new List<RealtimeConversationOptions>();
+		client.StartAsync(Arg.Any<RealtimeConversationOptions>(), Arg.Any<CancellationToken>())
+			.Returns(call => { calls.Add(call.ArgAt<RealtimeConversationOptions>(0)); return new FakeSession(); });
+		using var vm = NewViewModel(client, initiation: initiation);
+		vm.DynamicVariables.Single(v => v.Key == "caller_id").Value = "+15551001";
+		vm.DynamicVariables.Add(new DynamicVariableEntry("called_number", "+15552002", true));
+		vm.DynamicVariables.Add(new DynamicVariableEntry("custom", "", true));
+		var name = vm.DynamicVariables.Single(v => v.Key == "contact_name");
+		name.Value = "Local override";
+
+		var pending = vm.StartAsync();
+		vm.CanStart.Should().BeFalse();
+		await vm.StartAsync();
+		calls.Should().BeEmpty();
+		first.SetException(new InvalidOperationException("The webhook returned a failure."));
+		await pending;
+		vm.Status.Should().Be(RealtimeConversationStatus.Failed);
+		vm.CanStart.Should().BeTrue();
+		calls.Should().BeEmpty();
+
+		await vm.StartAsync();
+		await vm.StopAsync();
+		name.IsOverridden = true;
+		await vm.StartAsync();
+
+		calls.Should().HaveCount(2);
+		calls[0].DynamicVariables.Should().BeEquivalentTo(new Dictionary<string, object?>
+		{
+			["contact_name"] = "First lookup", ["server_only"] = 41, ["caller_id_norm"] = "normalized", ["custom"] = "",
+		});
+		calls[1].DynamicVariables.Should().BeEquivalentTo(new Dictionary<string, object?>
+		{
+			["contact_name"] = "Local override", ["server_only"] = 42, ["caller_id_norm"] = "normalized", ["custom"] = "",
+		});
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task Disposed_or_cancelled_pending_lookup_never_starts_audio(bool dispose)
+	{
+		var initiation = Substitute.For<IConversationInitiationClient>();
+		var gate = new TaskCompletionSource<IReadOnlyDictionary<string, object?>>();
+		CancellationToken received = default;
+		initiation.FetchAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<string?>())
+			.Returns(call => { received = call.Arg<CancellationToken>(); return gate.Task; });
+		var client = Substitute.For<IRealtimeConversationClient>();
+		using var vm = NewViewModel(client, initiation: initiation);
+		using var cancel = new CancellationTokenSource();
+		var start = vm.StartAsync(cancel.Token);
+		if (dispose) vm.Dispose();
+		else cancel.Cancel();
+		received.IsCancellationRequested.Should().BeTrue();
+		gate.SetResult(new Dictionary<string, object?>());
+		if (dispose) await start;
+		else await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
+		await client.DidNotReceiveWithAnyArgs().StartAsync(default!);
+		vm.IsBusy.Should().BeFalse();
+	}
 
 	private sealed class FakeSession : IRealtimeConversationSession
 	{

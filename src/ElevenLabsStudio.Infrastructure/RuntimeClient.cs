@@ -96,6 +96,12 @@ public sealed class RuntimeClient : IElevenLabsClient
 	public Task<ConversationRecord> GetConversationAsync(string conversationId, CancellationToken ct = default) =>
 		Route.GetConversationAsync(conversationId, ct);
 
+	public Task DownloadConversationAudioAsync(
+		string conversationId,
+		Stream destination,
+		CancellationToken ct = default) =>
+		Route.DownloadConversationAudioAsync(conversationId, destination, ct);
+
 	public Task<IReadOnlyList<Voice>> ListVoicesAsync(CancellationToken ct = default) =>
 		Route.ListVoicesAsync(ct);
 }
