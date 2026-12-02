@@ -60,9 +60,15 @@ env/
 
 # Sensitive local config (NEVER commit API keys)
 /agents/
-/local/agent-snapshots/
+/local/
+appsettings.local.json
 appsettings.*.local.json
+appsettings*.local.json.*
 webhook.local.json
+webhook.local.json.*
+.env
+.env.*
+*.env
 *.env.local
 *.env.*.local
 secrets.json
