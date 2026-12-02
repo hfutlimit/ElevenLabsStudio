@@ -33,14 +33,12 @@ public sealed class ElevenLabsRealtimeCredentialProvider : IRealtimeSessionCrede
 				"ElevenLabs API key is not configured. Set ElevenLabs:ApiKey or ELEVENLABS_API_KEY.");
 		}
 
-		var environment = string.IsNullOrWhiteSpace(options.Environment)
-			? "production"
-			: options.Environment;
 		var query = new List<string>
 		{
 			$"agent_id={Uri.EscapeDataString(options.AgentId)}",
-			$"environment={Uri.EscapeDataString(environment)}",
 		};
+		if (!string.IsNullOrWhiteSpace(options.Environment))
+			query.Add($"environment={Uri.EscapeDataString(options.Environment)}");
 		if (!string.IsNullOrWhiteSpace(options.BranchId))
 		{
 			query.Add($"branch_id={Uri.EscapeDataString(options.BranchId)}");

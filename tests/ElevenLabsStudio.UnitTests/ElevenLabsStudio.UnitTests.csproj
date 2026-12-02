@@ -25,6 +25,7 @@
     <ProjectReference Include="..\..\src\ElevenLabsStudio.Core\ElevenLabsStudio.Core.csproj" />
     <ProjectReference Include="..\..\src\ElevenLabsStudio.Infrastructure\ElevenLabsStudio.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\ElevenLabsStudio\ElevenLabsStudio.csproj" />
+    <ProjectReference Include="..\..\src\ElevenLabsStudio.Cli\ElevenLabsStudio.Cli.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,6 +1,6 @@
 using System.IO;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using ElevenLabsStudio.Infrastructure.Testing;
 using ElevenLabsStudio.ViewModels.AgentDetail;
 
 namespace ElevenLabsStudio.Services;
@@ -20,12 +20,6 @@ public interface IDynamicVariableStore
 public sealed class JsonDynamicVariableStore : IDynamicVariableStore
 {
 	private static readonly Lock SaveLock = new();
-	private static readonly JsonSerializerOptions JsonOptions = new()
-	{
-		WriteIndented = true,
-		PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-	};
 
 	private readonly string _path;
 
@@ -43,21 +37,18 @@ public sealed class JsonDynamicVariableStore : IDynamicVariableStore
 	{
 		variables = [];
 		if (!File.Exists(_path)) return false;
-		DynamicVariableFile file;
+		StudioScenarioFile file;
 		try
 		{
-			file = ReadFile();
+			file = StudioScenarioFile.Read(_path);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
 		{
 			return false;
 		}
 
-		if (file.Scenarios is null || !file.Scenarios.TryGetValue(scenarioKey, out var rows) || rows is null)
-			return false;
-		variables = rows
-			.Where(row => !string.IsNullOrWhiteSpace(row.Key))
-			.Select(row => new DynamicVariableEntry(row.Key.Trim(), row.Value ?? string.Empty, row.IsOverridden))
+		variables = file.GetRows(scenarioKey)
+			.Select(row => new DynamicVariableEntry(row.Key, row.Value ?? string.Empty, row.IsOverridden))
 			.ToArray();
 		return variables.Count > 0;
 	}
@@ -69,19 +60,19 @@ public sealed class JsonDynamicVariableStore : IDynamicVariableStore
 		{
 			var exists = File.Exists(_path);
 			string? backupPath = null;
-			DynamicVariableFile file;
+			StudioScenarioFile file;
 			try
 			{
-				file = exists ? ReadFile() : new DynamicVariableFile();
+				file = exists ? StudioScenarioFile.Read(_path) : new StudioScenarioFile();
 			}
 			catch (JsonException)
 			{
 				backupPath = $"{Path.GetFullPath(_path)}.{Guid.NewGuid():N}.bak";
-				file = new DynamicVariableFile();
+				file = new StudioScenarioFile();
 			}
-			file.Scenarios ??= new Dictionary<string, List<DynamicVariableRow>>(StringComparer.Ordinal);
+			file.Scenarios ??= new Dictionary<string, List<StudioScenarioRow>>(StringComparer.Ordinal);
 			file.Scenarios[scenarioKey] = variables
-				.Select(v => new DynamicVariableRow { Key = v.Key, Value = v.Value, IsOverridden = v.IsOverridden })
+				.Select(v => new StudioScenarioRow(v.Key, v.Value, v.IsOverridden))
 				.ToList();
 			var directory = Path.GetDirectoryName(Path.GetFullPath(_path))!;
 			Directory.CreateDirectory(directory);
@@ -90,7 +81,7 @@ public sealed class JsonDynamicVariableStore : IDynamicVariableStore
 			try
 			{
 				using (stream)
-					JsonSerializer.Serialize(stream, file, JsonOptions);
+					JsonSerializer.Serialize(stream, file, StudioScenarioFile.JsonOptions);
 				if (exists)
 					File.Replace(tempPath, _path, backupPath);
 				else
@@ -104,23 +95,4 @@ public sealed class JsonDynamicVariableStore : IDynamicVariableStore
 		}
 	}
 
-	private DynamicVariableFile ReadFile()
-	{
-		using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-		return JsonSerializer.Deserialize<DynamicVariableFile>(stream, JsonOptions)
-			?? throw new JsonException("Expected a scenario parameters object.");
-	}
-
-	private sealed class DynamicVariableFile
-	{
-		public Dictionary<string, List<DynamicVariableRow>> Scenarios { get; set; } =
-			new(StringComparer.Ordinal);
-	}
-
-	private sealed class DynamicVariableRow
-	{
-		public string Key { get; set; } = string.Empty;
-		public string Value { get; set; } = string.Empty;
-		public bool IsOverridden { get; set; }
-	}
 }

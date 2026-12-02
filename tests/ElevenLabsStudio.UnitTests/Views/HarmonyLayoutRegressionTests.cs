@@ -17,6 +17,51 @@ namespace ElevenLabsStudio.UnitTests.Views;
 
 public sealed class HarmonyLayoutRegressionTests
 {
+	[Fact]
+	public Task Agent_detail_offers_a_tests_workspace() => WpfTestHost.RunAsync(() =>
+	{
+		var detail = new AgentDetailView();
+		WithWindow(detail, 1000, 700, _ =>
+		{
+			var tabs = Descendants(detail).OfType<TabControl>().Single();
+			tabs.Items.OfType<TabItem>().Select(item => item.Header).Should().Contain("Tests");
+		});
+	});
+
+	[Fact]
+	public Task Tests_workspace_saves_a_typed_prompt_and_selects_its_persisted_case() => WpfTestHost.RunAsync(() =>
+	{
+		var root = System.IO.Directory.CreateTempSubdirectory();
+		try
+		{
+			var vm = new TestsTabViewModel("agent_test", () => "branch_test", root.FullName);
+			var view = new TestsTabView();
+			ViewModelBinder.Bind(vm, view, null);
+			WithWindow(view, 700, 520, host =>
+			{
+				var request = Descendants(view).OfType<TextBox>().Single(box =>
+					BindingOperations.GetBinding(box, TextBox.TextProperty)?.Path.Path == "Prompt");
+				var save = Descendants(view).OfType<Button>().Single(button => Equals(button.Content, "Save test"));
+				Descendants(view).OfType<Button>().Single(button => Equals(button.Content, "Copy creation prompt"))
+					.IsEnabled.Should().BeTrue("a PO can ask their agent to create the first case");
+				save.IsEnabled.Should().BeFalse();
+				request.Text = "Verify the contact name";
+				host.UpdateLayout();
+				save.IsEnabled.Should().BeTrue();
+				save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+				host.UpdateLayout();
+				var selector = Descendants(view).OfType<ComboBox>().Single(box => box.DisplayMemberPath == "Name");
+				selector.SelectedItem.Should().Be(vm.SelectedCase);
+				vm.SelectedCase!.Name.Should().Be(request.Text);
+				Descendants(view).OfType<TextBlock>().Select(block => block.Text).Should().Contain(
+					text => text.Contains("No parameters captured", StringComparison.Ordinal));
+				Descendants(view).OfType<Button>().Single(button => Equals(button.Content, "Capture parameters")).IsEnabled.Should().BeTrue();
+				new ElevenLabsStudio.Infrastructure.Testing.TestCaseLibrary(root.FullName).List("agent_test").Should().ContainSingle();
+			});
+		}
+		finally { root.Delete(true); }
+	});
+
 	[Theory]
 	[InlineData(1080, 600, 400, 80, true)]
 	[InlineData(1080, 200, 400, 80, false)]
@@ -125,6 +170,7 @@ public sealed class HarmonyLayoutRegressionTests
 		"Workflow" => new WorkflowTabView { DataContext = vm.WorkflowVm },
 		"Variables" => new VariablesTabView { DataContext = vm.VariablesVm },
 		"Conversations" => new ConversationsTabView { DataContext = vm.ConversationsVm },
+		"Tests" => new TestsTabView { DataContext = vm.TestsVm },
 		_ => throw new InvalidOperationException($"unknown tab {header}"),
 	};
 
@@ -223,7 +269,7 @@ public sealed class HarmonyLayoutRegressionTests
 		// Contact found ships twelve variables at roughly 88px each.
 		var vm = new DynamicVariablesDialogViewModel(
 			"Contact found",
-			Services.ReferenceTesterInitialWebhookVariables.Scenarios[0].Variables
+			ElevenLabsStudio.Services.ReferenceTesterInitialWebhookVariables.Scenarios[0].Variables
 				.Select(pair => new DynamicVariableEntry(pair.Key, pair.Value?.ToString() ?? string.Empty)));
 		var view = new DynamicVariablesDialogView { DataContext = vm };
 		WithWindow(view, 800, 760, host =>

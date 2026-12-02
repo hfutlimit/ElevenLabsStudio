@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/ElevenLabsStudio.Cli/ElevenLabsStudio.Cli.csproj" />
     <Project Path="src/ElevenLabsStudio.Core/ElevenLabsStudio.Core.csproj" />
     <Project Path="src/ElevenLabsStudio.Infrastructure/ElevenLabsStudio.Infrastructure.csproj" />
     <Project Path="src/ElevenLabsStudio/ElevenLabsStudio.csproj" />

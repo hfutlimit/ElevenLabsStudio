@@ -187,6 +187,15 @@ public sealed class ElevenLabsHttpClient : IElevenLabsClient
 		return MapToConversationDetail(dto);
 	}
 
+	/// <summary>Preserve optional evidence fields and their presence for CLI test reports.</summary>
+	public Task<System.Text.Json.Nodes.JsonObject> GetConversationEvidenceAsync(
+		string conversationId, CancellationToken ct)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(conversationId);
+		return SendAsync<System.Text.Json.Nodes.JsonObject>(HttpMethod.Get,
+			$"v1/convai/conversations/{Uri.EscapeDataString(conversationId)}", ct);
+	}
+
 	public async Task DownloadConversationAudioAsync(
 		string conversationId,
 		Stream destination,

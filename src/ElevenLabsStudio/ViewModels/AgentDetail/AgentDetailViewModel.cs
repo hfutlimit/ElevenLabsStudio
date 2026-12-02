@@ -34,12 +34,16 @@ public sealed class AgentDetailViewModel : ScreenBase, IHandle<AgentUpdatedEvent
 	public WorkflowTabViewModel WorkflowVm { get; }
 	public ConversationsTabViewModel ConversationsVm { get; }
 	public LiveConversationViewModel? LiveConversationVm { get; }
+	public TestsTabViewModel TestsVm { get; }
 
 	private int _selectedTabIndex;
 	public int SelectedTabIndex
 	{
 		get => _selectedTabIndex;
-		set => Set(ref _selectedTabIndex, value);
+		set
+		{
+			if (Set(ref _selectedTabIndex, value) && value == 6) TestsVm.RefreshCases();
+		}
 	}
 
 	/// <summary>
@@ -118,6 +122,9 @@ public sealed class AgentDetailViewModel : ScreenBase, IHandle<AgentUpdatedEvent
 				variableStore,
 				initiation);
 		}
+
+		TestsVm = new TestsTabViewModel(agent.AgentId,
+			() => LiveConversationVm?.BranchId ?? LiveConversationViewModel.DefaultBranchId);
 
 		// IsDirty is a computed aggregate over the four editable tabs, but
 		// the child VMs only notify their own property. Without this

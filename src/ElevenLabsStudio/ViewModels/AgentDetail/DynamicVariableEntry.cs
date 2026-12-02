@@ -1,11 +1,10 @@
 using Caliburn.Micro;
+using ElevenLabsStudio.Core.Domain;
 
 namespace ElevenLabsStudio.ViewModels.AgentDetail;
 
 public sealed class DynamicVariableEntry : PropertyChangedBase
 {
-	private static readonly string[] CallerKeys = ["caller_id", "caller_id_norm", "system__caller_id"];
-	private static readonly string[] CalledKeys = ["called_number", "system__called_number"];
 	private string _key;
 	private string _value;
 	private bool _isOverridden;
@@ -37,26 +36,18 @@ public sealed class DynamicVariableEntry : PropertyChangedBase
 
 	public DynamicVariableEntry Copy() => new(Key, Value, IsOverridden);
 
-	public static bool IsPhoneKey(string key)
-	{
-		var name = key.Trim();
-		return CallerKeys.Contains(name, StringComparer.OrdinalIgnoreCase)
-			|| CalledKeys.Contains(name, StringComparer.OrdinalIgnoreCase);
-	}
+	public static bool IsPhoneKey(string key) => ScenarioParameters.IsPhoneKey(key);
 
 	internal static string? FindCallerNumber(IEnumerable<DynamicVariableEntry> rows) =>
-		FindPhoneValue(rows, CallerKeys);
+		ToScenarioParameters(rows).CallerNumber;
 
 	internal static string? FindCalledNumber(IEnumerable<DynamicVariableEntry> rows) =>
-		FindPhoneValue(rows, CalledKeys);
+		ToScenarioParameters(rows).CalledNumber;
 
-	private static string? FindPhoneValue(IEnumerable<DynamicVariableEntry> rows, params string[] aliases)
+	internal static ScenarioParameters ToScenarioParameters(IEnumerable<DynamicVariableEntry> rows)
 	{
-		foreach (var alias in aliases)
-		{
-			var row = rows.FirstOrDefault(v => string.Equals(v.Key?.Trim(), alias, StringComparison.OrdinalIgnoreCase));
-			if (row is not null) return row.Value;
-		}
-		return null;
+		var entries = rows.ToArray();
+		return new ScenarioParameters(entries.Select(v => KeyValuePair.Create<string, string?>(v.Key, v.Value)),
+			entries.Where(v => v.IsOverridden).Select(v => KeyValuePair.Create<string, object?>(v.Key, v.Value)));
 	}
 }

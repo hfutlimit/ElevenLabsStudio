@@ -59,6 +59,7 @@ env/
 .python-version
 
 # Sensitive local config (NEVER commit API keys)
+/agents/
 /local/agent-snapshots/
 appsettings.*.local.json
 webhook.local.json

@@ -19,7 +19,7 @@ public enum RealtimeConversationMode
 public sealed record RealtimeConversationOptions(
 	string AgentId,
 	string? BranchId,
-	string Environment,
+	string? Environment,
 	IReadOnlyDictionary<string, object?> DynamicVariables);
 
 public sealed record RealtimeTranscriptMessage(

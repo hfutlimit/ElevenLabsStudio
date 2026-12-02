@@ -14,7 +14,7 @@ namespace ElevenLabsStudio.ViewModels.AgentDetail;
 
 public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 {
-	public const string DefaultBranchId = "agtbrch_7101m2hctwtefwtrt0jc1eaw7m9t";
+	public const string DefaultBranchId = ElevenLabsStudio.Infrastructure.Testing.TestCaseLibrary.DefaultBranchId;
 	private readonly Agent _agent;
 	private readonly IRealtimeConversationClient _client;
 	private readonly IDialogService _dialog;
@@ -384,15 +384,13 @@ public sealed class LiveConversationViewModel : ScreenBase, IDisposable
 	{
 		if (_initiation is null)
 			throw new InvalidOperationException("The call initialization webhook is unavailable.");
-		var caller = DynamicVariableEntry.FindCallerNumber(DynamicVariables);
+		var parameters = DynamicVariableEntry.ToScenarioParameters(DynamicVariables);
+		var caller = parameters.CallerNumber;
 		if (string.IsNullOrWhiteSpace(caller))
 			throw new InvalidOperationException("Enter a caller number in Set parameters before starting a conversation.");
 
-		var calledNumber = DynamicVariableEntry.FindCalledNumber(DynamicVariables);
-		var response = await _initiation.FetchAsync(AgentId, caller, ct, calledNumber);
-		var variables = new Dictionary<string, object?>(response, StringComparer.Ordinal);
-		foreach (var entry in DynamicVariables.Where(v => v.IsOverridden && !DynamicVariableEntry.IsPhoneKey(v.Key)))
-			variables[entry.Key.Trim()] = entry.Value;
+		var response = await _initiation.FetchAsync(AgentId, caller, ct, parameters.CalledNumber);
+		var variables = parameters.Merge(response);
 
 		return new RealtimeConversationOptions(AgentId,
 			string.IsNullOrWhiteSpace(BranchId) ? null : BranchId.Trim(), Environment, variables);

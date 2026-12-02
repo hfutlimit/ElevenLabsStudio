@@ -199,6 +199,11 @@
                                     HorizontalAlignment="Stretch"
                                     VerticalContentAlignment="Stretch" />
                 </TabItem>
+                <TabItem Header="Tests">
+                    <ContentControl cal:View.Model="{Binding TestsVm}"
+                                    HorizontalContentAlignment="Stretch"
+                                    VerticalContentAlignment="Stretch" />
+                </TabItem>
             </TabControl>
 
             <!-- 3. Sticky action footer. Push lives here (was in the
@@ -219,6 +224,9 @@
                         <Style TargetType="Grid">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding SelectedTabIndex}" Value="0">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding SelectedTabIndex}" Value="6">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </DataTrigger>
                             </Style.Triggers>

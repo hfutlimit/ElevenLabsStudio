@@ -1,0 +1,117 @@
+<UserControl x:Class="ElevenLabsStudio.Views.AgentDetail.TestsTabView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:cal="http://www.caliburnproject.org">
+    <UserControl.Resources>
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,12,0,3" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource App.Ink2}" />
+        </Style>
+        <Style x:Key="CaseField" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="AcceptsReturn" Value="True" />
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="MaxHeight" Value="160" />
+            <Setter Property="MinHeight" Value="35" />
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <ComboBox ItemsSource="{Binding Cases}" DisplayMemberPath="Name"
+                      SelectedItem="{Binding SelectedCase, Mode=TwoWay}"
+                      IsEnabled="{Binding IsClean}" VerticalAlignment="Center"
+                      AutomationProperties.Name="Saved test cases" />
+            <Button Grid.Column="1" Content="New test" Margin="10,0,6,0"
+                    IsEnabled="{Binding IsClean}" Style="{StaticResource App.SecondaryButton}"
+                    cal:Message.Attach="[Event Click] = [Action NewCase()]" />
+            <Button Grid.Column="2" Content="Copy creation prompt" Style="{StaticResource App.SecondaryButton}"
+                    ToolTip="Ask your own agent to create a test for this Phone Agent"
+                    cal:Message.Attach="[Event Click] = [Action CopyCreationPrompt()]" />
+            <Button Grid.Column="3" Content="Refresh" Style="{StaticResource App.GhostButton}"
+                    cal:Message.Attach="[Event Click] = [Action RefreshCases()]" />
+        </Grid>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="2,0,12,12">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,18,0">
+                        <TextBlock Text="Test name" Style="{StaticResource FieldLabel}" />
+                        <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Test name" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="Caller scenario" Style="{StaticResource FieldLabel}" />
+                        <ComboBox ItemsSource="{Binding Scenarios}" SelectedItem="{Binding Scenario, Mode=TwoWay}"
+                                  AutomationProperties.Name="Caller scenario" />
+                    </StackPanel>
+                </Grid>
+                <DockPanel Margin="0,10,0,0" LastChildFill="True">
+                    <Button DockPanel.Dock="Right" Content="{Binding CaptureLabel}" Margin="10,0,0,0"
+                            IsEnabled="{Binding CanCaptureParameters}" Style="{StaticResource App.SecondaryButton}"
+                            ToolTip="Capture the current scenario parameters in a new revision of this case"
+                            cal:Message.Attach="[Event Click] = [Action CaptureParameters()]" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="SAVED PARAMETERS" Style="{StaticResource App.Eyebrow}" />
+                        <TextBlock Text="{Binding ParameterSummary}" TextWrapping="Wrap"
+                                   Foreground="{StaticResource App.Ink2}" AutomationProperties.Name="Saved parameter status" />
+                    </StackPanel>
+                </DockPanel>
+                <TextBlock Text="What do you want to test?" Style="{StaticResource FieldLabel}" />
+                <TextBox Text="{Binding Prompt, UpdateSourceTrigger=PropertyChanged}" MinHeight="56"
+                         Style="{StaticResource CaseField}" AutomationProperties.Name="Test request" />
+                <TextBlock Text="Expected outcomes · one per line" Style="{StaticResource FieldLabel}" />
+                <TextBox Text="{Binding Expectations, UpdateSourceTrigger=PropertyChanged}" MinHeight="56"
+                         Style="{StaticResource CaseField}" AutomationProperties.Name="Expected outcomes" />
+                <Expander Header="Caller instructions" Margin="0,10,0,0">
+                    <StackPanel Margin="12,0,0,8">
+                        <TextBlock Text="What the caller knows · one fact per line" Style="{StaticResource FieldLabel}" />
+                        <TextBox Text="{Binding Facts, UpdateSourceTrigger=PropertyChanged}"
+                                 Style="{StaticResource CaseField}" AutomationProperties.Name="Caller facts" />
+                        <TextBlock Text="How the caller should respond" Style="{StaticResource FieldLabel}" />
+                        <TextBox Text="{Binding Behavior, UpdateSourceTrigger=PropertyChanged}"
+                                 Style="{StaticResource CaseField}" AutomationProperties.Name="Caller behavior" />
+                        <TextBlock Text="When the caller should stop" Style="{StaticResource FieldLabel}" />
+                        <TextBox Text="{Binding StopWhen, UpdateSourceTrigger=PropertyChanged}"
+                                 Style="{StaticResource CaseField}" AutomationProperties.Name="Stop condition" />
+                    </StackPanel>
+                </Expander>
+                <Border BorderThickness="0,1,0,0" BorderBrush="{StaticResource App.Line}" Margin="0,12,0,0" Padding="0,10,0,0">
+                    <StackPanel>
+                        <TextBlock Text="LATEST RUN" Style="{StaticResource App.Eyebrow}" />
+                        <TextBlock Text="{Binding RunSummary}" Margin="0,3,0,2" TextWrapping="Wrap" />
+                        <TextBox Text="{Binding RunEvidence, Mode=OneWay}" IsReadOnly="True"
+                                 Visibility="{Binding HasRunEvidence, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                 Background="{StaticResource App.Tint}" BorderThickness="0"
+                                 TextWrapping="Wrap" Padding="10" AutomationProperties.Name="Run evidence" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="2">
+            <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" MaxHeight="64"
+                       Foreground="{StaticResource App.Ink2}" Margin="0,4" />
+            <WrapPanel>
+                <Button Content="Save test" IsEnabled="{Binding CanSaveCase}" Style="{StaticResource App.PrimaryButton}"
+                        cal:Message.Attach="[Event Click] = [Action SaveCase()]" />
+                <Button Content="Copy for agent" IsEnabled="{Binding CanCopyForAgent}" Margin="8,0"
+                        Style="{StaticResource App.SecondaryButton}" cal:Message.Attach="[Event Click] = [Action CopyForAgent()]" />
+                <Button Content="Discard edits" IsEnabled="{Binding CanDiscardChanges}" Style="{StaticResource App.GhostButton}"
+                        cal:Message.Attach="[Event Click] = [Action DiscardChanges()]" />
+            </WrapPanel>
+        </StackPanel>
+    </Grid>
+</UserControl>

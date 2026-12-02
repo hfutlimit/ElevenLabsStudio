@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "target": {
+    "agent_id": "replace_with_staging_agent_id",
+    "branch_id": "replace_with_staging_branch_id"
+  },
+  "scenario": {
+    "key": "found",
+    "caller_number": "replace_with_saved_caller_number",
+    "overrides": {}
+  },
+  "opening": "agent_first",
+  "caller": {
+    "facts": ["I am checking whether Support recognizes my caller number."],
+    "behavior": "Ask whether the number is recognized. After the reply, thank the agent and end the check."
+  },
+  "checks": [
+    {"id": "known_contact", "expect": "The webhook returns found and the agent acknowledges the recognized caller number."}
+  ],
+  "stop_when": "The caller has acknowledged the answer and the agent has replied, or the conversation ends.",
+  "limits": {"max_turns": 10, "turn_timeout_s": 30, "max_duration_s": 180}
+}
